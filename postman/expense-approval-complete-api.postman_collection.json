@@ -1,0 +1,149 @@
+{
+  "info": {
+    "name": "Expense Approval Service - Complete API Reference",
+    "description": "Complete Postman reference for the expense service and the supplied Claude and finance mocks. Start mocks and the application before sending requests.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000" },
+    { "key": "llmBaseUrl", "value": "http://127.0.0.1:8100" },
+    { "key": "financeBaseUrl", "value": "http://127.0.0.1:8200" },
+    { "key": "expenseId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Expense service APIs",
+      "description": "These are the APIs implemented in expense_service/app.py.",
+      "item": [
+        {
+          "name": "Create expense",
+          "description": "POST /expenses\n\nCreates a PENDING expense. Required fields: employee_name, amount, description. The service calls Claude during creation. Expected success: 201.",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('status is 201', () => pm.response.to.have.status(201));",
+            "const body = pm.response.json();",
+            "pm.expect(body.status).to.eql('PENDING');",
+            "pm.collectionVariables.set('expenseId', body.id);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"employee_name\": \"Nimal Perera\",\n  \"amount\": 4500,\n  \"description\": \"Taxi to client meeting\"\n}" },
+            "url": "{{baseUrl}}/expenses"
+          }
+        },
+        {
+          "name": "Get expense",
+          "description": "GET /expenses/{id}\n\nReturns one expense. Expected success: 200. Unknown ID: 404.",
+          "request": { "method": "GET", "url": "{{baseUrl}}/expenses/{{expenseId}}" }
+        },
+        {
+          "name": "Approve expense",
+          "description": "POST /expenses/{id}/approve\n\nApproves a PENDING expense and sends it to finance. Only manager/director can approve. Expected success: 200. The response includes finance_status SENT or FAILED.",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"actor\": \"Kamal Silva\",\n  \"role\": \"manager\",\n  \"comment\": \"Receipt checked.\"\n}" },
+            "url": "{{baseUrl}}/expenses/{{expenseId}}/approve"
+          }
+        },
+        {
+          "name": "Reject expense",
+          "description": "POST /expenses/{id}/reject\n\nRejects a PENDING expense. Rejected expenses are never sent to finance. Expected success: 200.",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"actor\": \"Kamal Silva\",\n  \"role\": \"manager\",\n  \"comment\": \"Not a business expense.\"\n}" },
+            "url": "{{baseUrl}}/expenses/{{expenseId}}/reject"
+          }
+        },
+        {
+          "name": "Get audit log",
+          "description": "GET /expenses/{id}/audit\n\nReturns CREATED, APPROVED or REJECTED, and FINANCE_SENT or FINANCE_FAILED entries. Expected success: 200.",
+          "request": { "method": "GET", "url": "{{baseUrl}}/expenses/{{expenseId}}/audit" }
+        },
+        {
+          "name": "Validation - invalid JSON",
+          "description": "POST /expenses with malformed JSON. Expected: 400 or 422.",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{not valid json" }, "url": "{{baseUrl}}/expenses" }
+        },
+        {
+          "name": "Validation - invalid amount",
+          "description": "POST /expenses with zero or negative amount. Expected: 400 or 422.",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"employee_name\":\"Nimal\",\"amount\":-10,\"description\":\"Taxi\"}" }, "url": "{{baseUrl}}/expenses" }
+        },
+        {
+          "name": "Approval rule - employee forbidden",
+          "description": "POST /expenses/{id}/approve with role employee. Expected: 403.",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"actor\":\"Another Employee\",\"role\":\"employee\"}" }, "url": "{{baseUrl}}/expenses/{{expenseId}}/approve" }
+        },
+        {
+          "name": "State conflict - decide twice",
+          "description": "Run after approving or rejecting the expense. Expected: 409 because only PENDING expenses can change.",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"actor\":\"Kamal Silva\",\"role\":\"manager\",\"comment\":\"Second attempt\"}" }, "url": "{{baseUrl}}/expenses/{{expenseId}}/approve" }
+        }
+      ]
+    },
+    {
+      "name": "Mock Claude APIs",
+      "description": "The app calls POST /v1/messages automatically. These control and inspection endpoints are supplied by mocks/mock_llm.py.",
+      "item": [
+        {
+          "name": "Claude health",
+          "description": "GET /health\n\nConfirms that the Claude mock is running.",
+          "request": { "method": "GET", "url": "{{llmBaseUrl}}/health" }
+        },
+        {
+          "name": "Queue Claude response",
+          "description": "POST /__control/queue\n\nQueue one or more scripted responses. Options: ok, flag, malformed, bad_value, missing_field, error, overloaded. The next application expense creation consumes the next queued response.",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"responses\": [\"ok\"]\n}" }, "url": "{{llmBaseUrl}}/__control/queue" }
+        },
+        {
+          "name": "Reset Claude mock",
+          "description": "POST /__control/reset\n\nClears queued Claude responses and the call log.",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{}" }, "url": "{{llmBaseUrl}}/__control/reset" }
+        },
+        {
+          "name": "Inspect Claude calls",
+          "description": "GET /__control/calls\n\nShows how many times the application called Claude and the last prompt sent.",
+          "request": { "method": "GET", "url": "{{llmBaseUrl}}/__control/calls" }
+        },
+        {
+          "name": "Claude Messages API",
+          "description": "POST /v1/messages\n\nThe endpoint used internally by the Anthropic SDK. Normally you do not call this manually; use Queue Claude response instead.",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"model\": \"claude-haiku-5-5\",\n  \"max_tokens\": 200,\n  \"messages\": [{\"role\": \"user\", \"content\": \"Evaluate this expense\"}]\n}" }, "url": "{{llmBaseUrl}}/v1/messages" }
+        }
+      ]
+    },
+    {
+      "name": "Mock Finance APIs",
+      "description": "The app calls POST /payments automatically when an expense is approved. These endpoints are supplied by mocks/mock_finance.py.",
+      "item": [
+        {
+          "name": "Finance health",
+          "description": "GET /health\n\nConfirms that the finance mock is running.",
+          "request": { "method": "GET", "url": "{{financeBaseUrl}}/health" }
+        },
+        {
+          "name": "Queue finance response",
+          "description": "POST /__control/queue\n\nQueue scripted finance outcomes. Options: ok, fail, record_then_fail, rate_limited, slow. The next approved expense consumes the next outcome.",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"responses\": [\"record_then_fail\", \"ok\"]\n}" }, "url": "{{financeBaseUrl}}/__control/queue" }
+        },
+        {
+          "name": "Reset finance mock",
+          "description": "POST /__control/reset\n\nClears queued outcomes and recorded payments.",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{}" }, "url": "{{financeBaseUrl}}/__control/reset" }
+        },
+        {
+          "name": "List payments",
+          "description": "GET /payments?reference={expenseId}\n\nLists payments recorded for an expense. Use the expense ID saved by Create expense.",
+          "request": { "method": "GET", "url": "{{financeBaseUrl}}/payments?reference={{expenseId}}" }
+        },
+        {
+          "name": "Create finance payment manually",
+          "description": "POST /payments\n\nNormally called by your app after approval. Body amount_minor is amount in cents; LKR 1,250.50 becomes 125050. The Idempotency-Key prevents duplicate payments.",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "manual-test-key" }], "body": { "mode": "raw", "raw": "{\n  \"reference\": \"manual-reference\",\n  \"payee\": \"Nimal Perera\",\n  \"amount_minor\": 125050,\n  \"currency\": \"LKR\"\n}" }, "url": "{{financeBaseUrl}}/payments" }
+        }
+      ]
+    }
+  ]
+}

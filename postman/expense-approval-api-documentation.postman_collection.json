@@ -1,0 +1,153 @@
+{
+  "info": {
+    "name": "Expense Approval Service - API Documentation",
+    "description": "API-only collection for the Expense Approval Service. Start the mock services and the application before testing. Recommended order: Create, Get, Approve, Audit, then test the negative cases.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000" },
+    { "key": "expenseId", "value": "" },
+    { "key": "rejectExpenseId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Create expense",
+      "description": "Creates a new expense.\n\nExpected: 201.\nThe new expense starts with status PENDING. The policy_status is OK, FLAGGED, or NEEDS_REVIEW depending on the Claude response.",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('status is 201', () => pm.response.to.have.status(201));",
+        "const body = pm.response.json();",
+        "pm.expect(body.id).to.be.a('string');",
+        "pm.expect(body.status).to.eql('PENDING');",
+        "pm.collectionVariables.set('expenseId', body.id);"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "description": "Body fields: employee_name, amount, and description are required. Amount must be greater than zero.",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"employee_name\": \"Nimal Perera\",\n  \"amount\": 4500,\n  \"description\": \"Taxi to client meeting\"\n}" },
+        "url": { "raw": "{{baseUrl}}/expenses", "host": ["{{baseUrl}}"], "path": ["expenses"] }
+      }
+    },
+    {
+      "name": "2. Get expense",
+      "description": "Returns one expense by ID. Run Create expense first so {{expenseId}} is populated.\n\nExpected: 200, or 404 when the ID does not exist.",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('status is 200', () => pm.response.to.have.status(200));",
+        "pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('expenseId'));"
+      ] } }],
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/expenses/{{expenseId}}", "host": ["{{baseUrl}}"], "path": ["expenses", "{{expenseId}}"] }
+      }
+    },
+    {
+      "name": "3. Approve expense",
+      "description": "Approves a PENDING expense. Only a manager or director may approve. The actor cannot be the employee.\n\nExpected: 200 with status APPROVED. The service then sends the expense to finance and sets finance_status to SENT or FAILED.\n\nFor FLAGGED or NEEDS_REVIEW expenses, add a non-empty comment.",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('status is 200', () => pm.response.to.have.status(200));",
+        "pm.expect(pm.response.json().status).to.eql('APPROVED');"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"actor\": \"Kamal Silva\",\n  \"role\": \"manager\",\n  \"comment\": \"Receipt checked.\"\n}" },
+        "url": { "raw": "{{baseUrl}}/expenses/{{expenseId}}/approve", "host": ["{{baseUrl}}"], "path": ["expenses", "{{expenseId}}", "approve"] }
+      }
+    },
+    {
+      "name": "4. Get audit log",
+      "description": "Returns every recorded action for an expense. After approval, expect CREATED, APPROVED, and FINANCE_SENT or FINANCE_FAILED.\n\nExpected: 200, or 404 when the expense does not exist.",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/expenses/{{expenseId}}/audit", "host": ["{{baseUrl}}"], "path": ["expenses", "{{expenseId}}", "audit"] }
+      }
+    },
+    {
+      "name": "5. Create expense for rejection",
+      "description": "Creates a second pending expense so the rejection scenario can be tested independently from the approved expense.",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('status is 201', () => pm.response.to.have.status(201));",
+        "pm.collectionVariables.set('rejectExpenseId', pm.response.json().id);"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"employee_name\": \"Nimal Perera\",\n  \"amount\": 2000,\n  \"description\": \"Office stationery\"\n}" },
+        "url": { "raw": "{{baseUrl}}/expenses", "host": ["{{baseUrl}}"], "path": ["expenses"] }
+      }
+    },
+    {
+      "name": "6. Reject expense",
+      "description": "Rejects a PENDING expense. Rejected expenses must never be sent to finance.\n\nExpected: 200 with status REJECTED.",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('status is 200', () => pm.response.to.have.status(200));",
+        "pm.expect(pm.response.json().status).to.eql('REJECTED');",
+        "pm.expect(pm.response.json().finance_status).to.eql('NOT_SENT');"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"actor\": \"Kamal Silva\",\n  \"role\": \"manager\",\n  \"comment\": \"Not an approved business expense.\"\n}" },
+        "url": { "raw": "{{baseUrl}}/expenses/{{rejectExpenseId}}/reject", "host": ["{{baseUrl}}"], "path": ["expenses", "{{rejectExpenseId}}", "reject"] }
+      }
+    },
+    {
+      "name": "7. Validation - negative amount",
+      "description": "Checks that zero or negative amounts are rejected.\n\nExpected: 400 or 422.",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"employee_name\": \"Nimal Perera\",\n  \"amount\": -10,\n  \"description\": \"Taxi\"\n}" },
+        "url": { "raw": "{{baseUrl}}/expenses", "host": ["{{baseUrl}}"], "path": ["expenses"] }
+      }
+    },
+    {
+      "name": "8. Validation - missing field",
+      "description": "Checks that required fields are enforced.\n\nExpected: 400 or 422.",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"employee_name\": \"Nimal Perera\",\n  \"amount\": 4500\n}" },
+        "url": { "raw": "{{baseUrl}}/expenses", "host": ["{{baseUrl}}"], "path": ["expenses"] }
+      }
+    },
+    {
+      "name": "9. Validation - invalid JSON",
+      "description": "Checks that malformed JSON is rejected.\n\nExpected: 400 or 422.",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{not valid json" },
+        "url": { "raw": "{{baseUrl}}/expenses", "host": ["{{baseUrl}}"], "path": ["expenses"] }
+      }
+    },
+    {
+      "name": "10. Approval - employee role forbidden",
+      "description": "An employee cannot approve or reject an expense. Use a currently PENDING expense ID.\n\nExpected: 403.",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"actor\": \"Another Employee\",\n  \"role\": \"employee\"\n}" },
+        "url": { "raw": "{{baseUrl}}/expenses/{{rejectExpenseId}}/approve", "host": ["{{baseUrl}}"], "path": ["expenses", "{{rejectExpenseId}}", "approve"] }
+      }
+    },
+    {
+      "name": "11. State conflict - approve twice",
+      "description": "Run this after Approve expense. An already approved expense cannot be approved again.\n\nExpected: 409.",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"actor\": \"Kamal Silva\",\n  \"role\": \"manager\",\n  \"comment\": \"Second approval attempt.\"\n}" },
+        "url": { "raw": "{{baseUrl}}/expenses/{{expenseId}}/approve", "host": ["{{baseUrl}}"], "path": ["expenses", "{{expenseId}}", "approve"] }
+      }
+    },
+    {
+      "name": "12. Not found - expense",
+      "description": "Requests an ID that does not exist.\n\nExpected: 404.",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/expenses/does-not-exist", "host": ["{{baseUrl}}"], "path": ["expenses", "does-not-exist"] }
+      }
+    }
+  ]
+}

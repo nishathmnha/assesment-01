@@ -1,0 +1,211 @@
+{
+  "info": {
+    "name": "Expense Approval Service - Assessment Scenarios",
+    "description": "Manual and automated Postman coverage for Parts A-D of the Expense Approval Service assessment. Start the service on port 8000 and the supplied mocks on ports 8100 and 8200 first.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000" },
+    { "key": "llmBaseUrl", "value": "http://127.0.0.1:8100" },
+    { "key": "financeBaseUrl", "value": "http://127.0.0.1:8200" },
+    { "key": "expenseId", "value": "" },
+    { "key": "flaggedExpenseId", "value": "" },
+    { "key": "reviewExpenseId", "value": "" },
+    { "key": "approvedExpenseId", "value": "" },
+    { "key": "highValueExpenseId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Core workflow",
+      "item": [
+        {
+          "name": "Reset mocks",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": { "raw": "{{llmBaseUrl}}/__control/reset", "host": ["{{llmBaseUrl}}"], "path": ["__control", "reset"] }
+          }
+        },
+        {
+          "name": "Queue valid Claude response",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"responses\": [\"ok\"]\n}" },
+            "url": { "raw": "{{llmBaseUrl}}/__control/queue", "host": ["{{llmBaseUrl}}"], "path": ["__control", "queue"] }
+          }
+        },
+        {
+          "name": "Create expense - 201 PENDING",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('status is 201', () => pm.response.to.have.status(201));",
+            "const body = pm.response.json();",
+            "pm.expect(body.status).to.eql('PENDING');",
+            "pm.expect(body.policy_status).to.eql('OK');",
+            "pm.collectionVariables.set('expenseId', body.id);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"employee_name\": \"Nimal Perera\",\n  \"amount\": 4500,\n  \"description\": \"Taxi to client meeting\"\n}" },
+            "url": { "raw": "{{baseUrl}}/expenses", "host": ["{{baseUrl}}"], "path": ["expenses"] }
+          }
+        },
+        {
+          "name": "Get expense",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/expenses/{{expenseId}}", "host": ["{{baseUrl}}"], "path": ["expenses", "{{expenseId}}"] } },
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));", "pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('expenseId'));" ] } }]
+        },
+        {
+          "name": "Queue finance success",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"responses\":[\"ok\"]}" },
+            "url": { "raw": "{{financeBaseUrl}}/__control/queue", "host": ["{{financeBaseUrl}}"], "path": ["__control", "queue"] }
+          }
+        },
+        {
+          "name": "Approve expense - manager and finance SENT",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('status is 200', () => pm.response.to.have.status(200));",
+            "const body = pm.response.json();",
+            "pm.expect(body.status).to.eql('APPROVED');",
+            "pm.expect(body.finance_status).to.eql('SENT');",
+            "pm.collectionVariables.set('approvedExpenseId', body.id);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"actor\": \"Kamal Silva\",\n  \"role\": \"manager\",\n  \"comment\": \"Receipt checked.\"\n}" },
+            "url": { "raw": "{{baseUrl}}/expenses/{{expenseId}}/approve", "host": ["{{baseUrl}}"], "path": ["expenses", "{{expenseId}}", "approve"] }
+          }
+        },
+        {
+          "name": "Audit contains CREATED, APPROVED, FINANCE_SENT",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('status is 200', () => pm.response.to.have.status(200));",
+            "const actions = pm.response.json().map(x => x.action);",
+            "['CREATED', 'APPROVED', 'FINANCE_SENT'].forEach(a => pm.expect(actions).to.include(a));"
+          ] } }],
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/expenses/{{approvedExpenseId}}/audit", "host": ["{{baseUrl}}"], "path": ["expenses", "{{approvedExpenseId}}", "audit"] } }
+        },
+        {
+          "name": "Reject after approval - 409",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 409', () => pm.response.to.have.status(409));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"actor\": \"Kamal Silva\",\n  \"role\": \"manager\"\n}" },
+            "url": { "raw": "{{baseUrl}}/expenses/{{approvedExpenseId}}/reject", "host": ["{{baseUrl}}"], "path": ["expenses", "{{approvedExpenseId}}", "reject"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Input validation",
+      "item": [
+        {
+          "name": "Negative amount - 4xx",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 4xx', () => pm.expect(pm.response.code).to.be.within(400, 499));"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"employee_name\":\"Nimal\",\"amount\":-10,\"description\":\"Taxi\"}" }, "url": { "raw": "{{baseUrl}}/expenses", "host": ["{{baseUrl}}"], "path": ["expenses"] } }
+        },
+        {
+          "name": "Missing field - 4xx",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 4xx', () => pm.expect(pm.response.code).to.be.within(400, 499));"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"employee_name\":\"Nimal\",\"amount\":4500}" }, "url": { "raw": "{{baseUrl}}/expenses", "host": ["{{baseUrl}}"], "path": ["expenses"] } }
+        },
+        {
+          "name": "Invalid JSON - 4xx",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 4xx', () => pm.expect(pm.response.code).to.be.within(400, 499));"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{not valid json" }, "url": { "raw": "{{baseUrl}}/expenses", "host": ["{{baseUrl}}"], "path": ["expenses"] } }
+        }
+      ]
+    },
+    {
+      "name": "3. AI policy outcomes",
+      "item": [
+        {
+          "name": "Queue FLAG response",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"responses\":[\"flag\"]}" }, "url": { "raw": "{{llmBaseUrl}}/__control/queue", "host": ["{{llmBaseUrl}}"], "path": ["__control", "queue"] } }
+        },
+        {
+          "name": "Create flagged expense",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 201', () => pm.response.to.have.status(201));", "const body = pm.response.json();", "pm.expect(body.policy_status).to.eql('FLAGGED');", "pm.collectionVariables.set('flaggedExpenseId', body.id);"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"employee_name\":\"Nimal Perera\",\"amount\":4500,\"description\":\"Alcohol for client meal\"}" }, "url": { "raw": "{{baseUrl}}/expenses", "host": ["{{baseUrl}}"], "path": ["expenses"] } }
+        },
+        {
+          "name": "Queue malformed Claude response",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"responses\":[\"malformed\"]}" }, "url": { "raw": "{{llmBaseUrl}}/__control/queue", "host": ["{{llmBaseUrl}}"], "path": ["__control", "queue"] } }
+        },
+        {
+          "name": "Create expense after malformed AI - NEEDS_REVIEW",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 201', () => pm.response.to.have.status(201));", "const body = pm.response.json();", "pm.expect(body.policy_status).to.eql('NEEDS_REVIEW');", "pm.collectionVariables.set('reviewExpenseId', body.id);"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"employee_name\":\"Nimal Perera\",\"amount\":4500,\"description\":\"Taxi to client meeting\"}" }, "url": { "raw": "{{baseUrl}}/expenses", "host": ["{{baseUrl}}"], "path": ["expenses"] } }
+        },
+        {
+          "name": "Approve flagged expense without comment - 4xx",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 4xx', () => pm.expect(pm.response.code).to.be.within(400, 499));"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"actor\":\"Kamal Silva\",\"role\":\"manager\"}" }, "url": { "raw": "{{baseUrl}}/expenses/{{flaggedExpenseId}}/approve", "host": ["{{baseUrl}}"], "path": ["expenses", "{{flaggedExpenseId}}", "approve"] } }
+        }
+      ]
+    },
+    {
+      "name": "4. Approval rules",
+      "item": [
+        {
+          "name": "Employee cannot approve - 403",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 403', () => pm.response.to.have.status(403));"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"actor\":\"Another Employee\",\"role\":\"employee\"}" }, "url": { "raw": "{{baseUrl}}/expenses/{{reviewExpenseId}}/approve", "host": ["{{baseUrl}}"], "path": ["expenses", "{{reviewExpenseId}}", "approve"] } }
+        },
+        {
+          "name": "Employee cannot decide own expense - 403",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 403', () => pm.response.to.have.status(403));"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"actor\":\"Nimal Perera\",\"role\":\"manager\",\"comment\":\"Review\"}" }, "url": { "raw": "{{baseUrl}}/expenses/{{reviewExpenseId}}/approve", "host": ["{{baseUrl}}"], "path": ["expenses", "{{reviewExpenseId}}", "approve"] } }
+        },
+        {
+          "name": "Reject pending expense",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"actor\":\"Kamal Silva\",\"role\":\"manager\",\"comment\":\"Not business related.\"}" }, "url": { "raw": "{{baseUrl}}/expenses/{{reviewExpenseId}}/reject", "host": ["{{baseUrl}}"], "path": ["expenses", "{{reviewExpenseId}}", "reject"] } }
+        },
+        {
+          "name": "Unknown expense - 404",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 404', () => pm.response.to.have.status(404));"] } }],
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/expenses/does-not-exist", "host": ["{{baseUrl}}"], "path": ["expenses", "does-not-exist"] } }
+        }
+      ]
+    },
+    {
+      "name": "5. Finance reliability",
+      "item": [
+        {
+          "name": "Reset finance mock",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{}" }, "url": { "raw": "{{financeBaseUrl}}/__control/reset", "host": ["{{financeBaseUrl}}"], "path": ["__control", "reset"] } }
+        },
+        {
+          "name": "Queue finance record_then_fail then ok",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"responses\":[\"record_then_fail\",\"ok\"]}" }, "url": { "raw": "{{financeBaseUrl}}/__control/queue", "host": ["{{financeBaseUrl}}"], "path": ["__control", "queue"] } }
+        },
+        {
+          "name": "Queue Claude OK for finance test",
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"responses\":[\"ok\"]}" }, "url": { "raw": "{{llmBaseUrl}}/__control/queue", "host": ["{{llmBaseUrl}}"], "path": ["__control", "queue"] } }
+        },
+        {
+          "name": "Create finance test expense",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 201', () => pm.response.to.have.status(201));", "pm.collectionVariables.set('highValueExpenseId', pm.response.json().id);"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"employee_name\":\"Nimal Perera\",\"amount\":1250.50,\"description\":\"Taxi to client meeting\"}" }, "url": { "raw": "{{baseUrl}}/expenses", "host": ["{{baseUrl}}"], "path": ["expenses"] } }
+        },
+        {
+          "name": "Approve and recover from record-then-fail",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));", "pm.expect(pm.response.json().finance_status).to.eql('SENT');"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"actor\":\"Kamal Silva\",\"role\":\"manager\",\"comment\":\"Receipt checked.\"}" }, "url": { "raw": "{{baseUrl}}/expenses/{{highValueExpenseId}}/approve", "host": ["{{baseUrl}}"], "path": ["expenses", "{{highValueExpenseId}}", "approve"] } }
+        },
+        {
+          "name": "Inspect recorded payments",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));", "pm.expect(pm.response.json().count).to.eql(1);"] } }],
+          "request": { "method": "GET", "url": { "raw": "{{financeBaseUrl}}/payments?reference={{highValueExpenseId}}", "host": ["{{financeBaseUrl}}"], "path": ["payments"], "query": [{ "key": "reference", "value": "{{highValueExpenseId}}" }] } }
+        }
+      ]
+    }
+  ]
+}
